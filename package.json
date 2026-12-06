@@ -1,0 +1,14 @@
+{
+  "name": "tzuya-cpanel-bot",
+  "version": "5.0.0",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js",
+    "setup-browser": "playwright install chromium"
+  },
+  "dependencies": {
+    "telegraf": "^4.16.3",
+    "playwright": "^1.56.0"
+  }
+}
