@@ -66,18 +66,31 @@ async function runTests() {
     assert.ok(block.length < 16000, `run: block too large (${block.length} chars >= 16000)`);
   }
 
-  const pyBlocks = [...github.WORKFLOW_YAML.matchAll(/echo "([A-Za-z0-9+/=]+)" \| base64 -d \| python3 -/g)];
-  assert.strictEqual(pyBlocks.length, 5, 'Expected 5 base64 Python blocks in WORKFLOW_YAML');
-  const pyDir = makeTmp('ff-pycheck-');
-  const pyFiles = pyBlocks.map((b, i) => {
-    const f = path.join(pyDir, `block_${i}.py`);
-    fs.writeFileSync(f, Buffer.from(b[1], 'base64').toString('utf8'), 'utf8');
-    return f;
-  });
-  execFileSync('python3', ['-m', 'py_compile', ...pyFiles], { stdio: 'pipe' });
-  console.log('   OK: YAML indentation clean, single-APK policy verified, and all 5 base64 Python blocks compile cleanly.');
+  assert.ok(github.WORKFLOW_YAML.includes('build_flags:'), 'build_flags dispatch input must exist');
+  assert.ok(github.WORKFLOW_YAML.includes('flutter_channel:'), 'flutter_channel dispatch input must exist');
+  assert.ok(github.WORKFLOW_YAML.includes('flutter build web --release'), 'WORKFLOW_YAML must support Flutter Web ZIP builds');
 
-  console.log('2. Testing Python Android alignment & self-healing scripts against mock projects...');
+  const pyBlocks = [...github.WORKFLOW_YAML.matchAll(/echo "([A-Za-z0-9+/=]+)" \| base64 -d (?:\| python3 -|> \/tmp\/ff_heal(?:_v2)?\.py)/g)];
+  assert.strictEqual(pyBlocks.length, 7, `Expected 7 base64 Python blocks in WORKFLOW_YAML, got ${pyBlocks.length}`);
+  const pyDir = makeTmp('ff-pycheck-');
+  const pyMeta = pyBlocks.map((b, i) => {
+    const code = Buffer.from(b[1], 'utf8').toString('utf8');
+    const decoded = Buffer.from(b[1], 'base64').toString('utf8');
+    const f = path.join(pyDir, `block_${i}.py`);
+    fs.writeFileSync(f, decoded, 'utf8');
+    return { file: f, code: decoded, b64: code };
+  });
+  const pyFiles = pyMeta.map((m) => m.file);
+  execFileSync('python3', ['-m', 'py_compile', ...pyFiles], { stdio: 'pipe' });
+  console.log('   OK: YAML indentation clean, Web & single-APK policy verified, and all 7 base64 Python blocks compile cleanly.');
+
+  console.log('2. Testing Python Android alignment & expanded self-healing scripts against mock projects...');
+  const prePubFile = pyMeta.find((m) => m.code.includes('Normalized pubspec.yaml SDK constraint'))?.file;
+  const alignFile = pyMeta.find((m) => m.code.includes("'/tmp/ff_tpl/android'"))?.file;
+  const pubRescueFile = pyMeta.find((m) => m.code.includes('dependency_overrides'))?.file;
+  const selfHealFile = pyMeta.find((m) => m.code.includes('Namespace not specified'))?.file;
+  assert.ok(prePubFile && alignFile && pubRescueFile && selfHealFile, 'Must find all Python helper scripts by content marker');
+
   const simDir = makeTmp('ff-sim-');
   const simTplAndroid = path.join(simDir, 'tpl_android');
   const simProj = path.join(simDir, 'proj');
@@ -87,21 +100,26 @@ async function runTests() {
   fs.writeFileSync(path.join(simTplAndroid, 'gradle.properties'), 'org.gradle.jvmargs=-Xmx4G\nandroid.useAndroidX=true\n');
 
   fs.mkdirSync(path.join(simProj, 'android/gradle/wrapper'), { recursive: true });
-  fs.mkdirSync(path.join(simProj, 'android/app'), { recursive: true });
+  fs.mkdirSync(path.join(simProj, 'android/app/src/main'), { recursive: true });
+  fs.writeFileSync(path.join(simProj, 'android/app/src/main/AndroidManifest.xml'), '<manifest package="com.test.sim"><application><activity android:name=".MainActivity"><intent-filter><action android:name="android.intent.action.MAIN"/></intent-filter></activity></application></manifest>');
   fs.writeFileSync(path.join(simProj, 'pubspec.yaml'), 'name: sim_app\nenvironment:\n  sdk: ">=2.17.0 <3.0.0"\nflutter:\n  assets:\n    - assets/images/\n');
   fs.writeFileSync(path.join(simProj, 'android/gradle/wrapper/gradle-wrapper.properties'), 'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip\n');
   fs.writeFileSync(path.join(simProj, 'android/settings.gradle'), 'plugins {\n    id "com.android.application" version "8.3.0" apply false\n    id "org.jetbrains.kotlin.android" version "1.9.22" apply false\n}\n');
   fs.writeFileSync(path.join(simProj, 'android/build.gradle'), 'dependencies {\n    classpath "com.android.tools.build:gradle:8.3.0"\n    ext.kotlin_version = "1.9.22"\n}\n');
   fs.writeFileSync(path.join(simProj, 'android/gradle.properties'), '');
-  fs.writeFileSync(path.join(simProj, 'android/app/build.gradle'), 'android {\n  compileSdk 33\n  defaultConfig {\n    minSdk 21\n    applicationId "com.test.sim"\n  }\n  buildTypes {\n    release {\n      signingConfig signingConfigs.release\n    }\n  }\n}\n');
+  fs.writeFileSync(path.join(simProj, 'android/app/build.gradle'), 'android {\n  compileSdk 33\n  ndkVersion "25.1.8937393"\n  defaultConfig {\n    minSdk 21\n    applicationId "com.test.sim"\n  }\n  flavorDimensions "env"\n  productFlavors {\n    prod {}\n  }\n  buildTypes {\n    release {\n      signingConfig signingConfigs.release\n    }\n  }\n}\n');
 
-  // Execute block 1 (PY_PRE_PUBSPEC) inside simProj
-  execFileSync('python3', [pyFiles[1]], { cwd: simProj, stdio: 'pipe' });
+  // Execute PY_PRE_PUBSPEC inside simProj
+  execFileSync('python3', [prePubFile], { cwd: simProj, stdio: 'pipe' });
   assert.ok(fs.existsSync(path.join(simProj, 'assets/images')), 'Missing asset dir should be auto-created');
   assert.ok(fs.readFileSync(path.join(simProj, 'pubspec.yaml'), 'utf8').includes('<4.0.0'), 'SDK constraint should widen to <4.0.0');
 
-  // Execute block 2 (PY_ANDROID_ALIGN) with /tmp/ff_tpl patched to simTplAndroid
-  const patchedAlign = fs.readFileSync(pyFiles[2], 'utf8').replace("'/tmp/ff_tpl/android'", JSON.stringify(simTplAndroid));
+  // Execute PY_PUB_RESCUE inside simProj
+  execFileSync('python3', [pubRescueFile], { cwd: simProj, stdio: 'pipe' });
+  assert.ok(fs.readFileSync(path.join(simProj, 'pubspec.yaml'), 'utf8').includes('dependency_overrides:'), 'PY_PUB_RESCUE must add dependency_overrides');
+
+  // Execute PY_ANDROID_ALIGN with /tmp/ff_tpl patched to simTplAndroid
+  const patchedAlign = fs.readFileSync(alignFile, 'utf8').replace("'/tmp/ff_tpl/android'", JSON.stringify(simTplAndroid));
   fs.writeFileSync(path.join(simDir, 'block_align_test.py'), patchedAlign, 'utf8');
   execFileSync('python3', [path.join(simDir, 'block_align_test.py')], { cwd: simProj, stdio: 'pipe' });
 
@@ -111,7 +129,7 @@ async function runTests() {
   assert.ok(fs.readFileSync(path.join(simProj, 'android/build.gradle'), 'utf8').includes('gradle:9.0.0'), 'root build.gradle AGP should align to 9.0.0');
   assert.ok(fs.readFileSync(path.join(simProj, 'android/app/build.gradle'), 'utf8').includes('signingConfigs.debug'), 'Missing key.properties should switch release signing to debug');
 
-  // Test block 4 (PY_SELF_HEAL)
+  // Test PY_SELF_HEAL (namespace, desugaring, minSdk, compileSdk, multidex, google-services.json, android:exported, ndkVersion, flavor, tree-shake)
   const fakePluginDir = path.join(simProj, 'android/fake_plugin');
   fs.mkdirSync(path.join(fakePluginDir, 'src/main'), { recursive: true });
   fs.writeFileSync(path.join(fakePluginDir, 'src/main/AndroidManifest.xml'), '<manifest package="com.example.fakeplugin"/>');
@@ -121,16 +139,29 @@ async function runTests() {
     'Namespace not specified. Specify a namespace in the module\'s build file.',
     'Dependency requires core library desugaring to be enabled.',
     'Manifest merger failed : uses-sdk:minSdkVersion 21 cannot be smaller than version 24 declared in library',
-    'One or more issues found when checking AAR metadata values: requires libraries and applications that depend on it to compile against version 35 or later'
+    'One or more issues found when checking AAR metadata values: requires libraries and applications that depend on it to compile against version 35 or later',
+    'Cannot fit requested classes in a single dex file',
+    'File google-services.json is missing',
+    'android:exported needs to be explicitly specified for element <activity>',
+    'No version of NDK matched the requested version 25.1.8937393',
+    'Cannot choose between the following dimensions of flavor: prod',
+    'This application cannot tree shake icons fonts'
   ].join('\n'));
-  execFileSync('python3', [pyFiles[4], fakeErrLog], { cwd: simProj, stdio: 'pipe' });
+  execFileSync('python3', [selfHealFile, fakeErrLog], { cwd: simProj, stdio: 'pipe' });
   const healedPluginGradle = fs.readFileSync(path.join(fakePluginDir, 'build.gradle'), 'utf8');
   const healedAppGradle = fs.readFileSync(path.join(simProj, 'android/app/build.gradle'), 'utf8');
+  const healedManifest = fs.readFileSync(path.join(simProj, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
   assert.ok(healedPluginGradle.includes('namespace "com.example.fakeplugin"'), 'Plugin missing namespace should be injected');
   assert.ok(healedAppGradle.includes('minSdk 24'), 'minSdk should be bumped to 24');
   assert.ok(healedAppGradle.includes('compileSdk 36'), 'compileSdk should be bumped to 36');
   assert.ok(healedAppGradle.includes('coreLibraryDesugaringEnabled true'), 'Desugaring should be enabled');
-  console.log('   OK: Python alignment & self-healing scripts passed all assertions.');
+  assert.ok(healedAppGradle.includes('multiDexEnabled true'), 'MultiDex should be enabled');
+  assert.ok(healedAppGradle.includes('flutter.ndkVersion'), 'Broken NDK version should switch to flutter.ndkVersion');
+  assert.ok(fs.existsSync(path.join(simProj, 'android/app/google-services.json')), 'Placeholder google-services.json should be created');
+  assert.ok(healedManifest.includes('android:exported="true"'), 'Android 12+ android:exported should be injected');
+  assert.ok(fs.existsSync('/tmp/ff_tree_shake'), 'no-tree-shake marker file should be created');
+  try { fs.rmSync('/tmp/ff_tree_shake', { force: true }); } catch (_) {}
+  console.log('   OK: Python alignment & expanded self-healing scripts passed all assertions.');
 
   console.log('3. Testing universal normalizer & 2GB URL parser / disk zip helpers...');
   // 3a: Single .dart file
@@ -175,12 +206,22 @@ async function runTests() {
   assert.ok(pub2.includes('flutter_svg:'), 'Should detect flutter_svg in loose dart zip');
   assert.ok(pub2.includes('assets/'), 'Should auto-declare assets folder in pubspec');
 
-  // 3e: parseRemoteSource + SSRF checks
+  // 3e: parseRemoteSource (GitHub, GitLab, Bitbucket, Drive, Dropbox) + SSRF checks
   const ghRepo = normalizer.parseRemoteSource('https://github.com/flutter/gallery/tree/main');
   assert.strictEqual(ghRepo.kind, 'git');
   assert.strictEqual(ghRepo.url, 'https://github.com/flutter/gallery.git');
   assert.strictEqual(ghRepo.branch, 'main');
   assert.strictEqual(ghRepo.appName, 'gallery');
+
+  const glRepo = normalizer.parseRemoteSource('https://gitlab.com/team/flutter-app/-/tree/develop');
+  assert.strictEqual(glRepo.kind, 'git');
+  assert.strictEqual(glRepo.url, 'https://gitlab.com/team/flutter-app.git');
+  assert.strictEqual(glRepo.branch, 'develop');
+
+  const bbRepo = normalizer.parseRemoteSource('https://bitbucket.org/org/demo_app/src/master');
+  assert.strictEqual(bbRepo.kind, 'git');
+  assert.strictEqual(bbRepo.url, 'https://bitbucket.org/org/demo_app.git');
+  assert.strictEqual(bbRepo.branch, 'master');
 
   const gdrive = normalizer.parseRemoteSource('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrSt/view?usp=sharing');
   assert.strictEqual(gdrive.kind, 'gdrive');
@@ -190,9 +231,17 @@ async function runTests() {
   assert.strictEqual(dropbox.kind, 'zip_url');
   assert.ok(dropbox.url.includes('dl=1'));
 
+  // 3f: inspectProject
+  const inspReport = normalizer.inspectProject(simProj);
+  assert.strictEqual(inspReport.appName, 'sim_app');
+  assert.strictEqual(inspReport.hasPubspec, true);
+  assert.strictEqual(inspReport.hasAndroidGradle, true);
+  assert.strictEqual(inspReport.androidAppId, 'com.test.sim');
+  assert.ok(inspReport.androidFlavors.includes('prod'), 'inspectProject must detect Android productFlavors');
+
   assert.throws(() => normalizer.parseRemoteSource('http://127.0.0.1:8080/evil.zip'), /privat|lokal/i);
   assert.throws(() => normalizer.parseRemoteSource('http://10.0.0.5/secret.zip'), /privat|lokal/i);
-  console.log('   OK: Normalizer, 2GB URL parser, SSRF guard, and ZIP disk roundtrip passed.');
+  console.log('   OK: Normalizer, GitLab/Bitbucket/2GB URL parser, inspectProject, SSRF guard, and ZIP disk roundtrip passed.');
 
   console.log('4. Testing builder formatting, anti-spam single channel card, and role invariants...');
   assert.strictEqual(builderMod.formatBytes(1.5 * 1024 * 1024 * 1024), '1.50 GB');
@@ -241,13 +290,27 @@ async function runTests() {
     assert.strictEqual(acctUser.unlimited, true);
     assert.strictEqual(acctOwner.effectiveRole, 'owner');
     assert.strictEqual(acctOwner.unlimited, true);
+
+    const gStats = db.getGlobalBuildStats();
+    assert.ok(
+      typeof gStats.totalSuccess === 'number' && typeof gStats.totalFailed === 'number' && typeof gStats.successRate === 'string',
+      'getGlobalBuildStats must return summary object'
+    );
+    assert.ok(builder.MODE_LABELS.web, 'MODE_LABELS must include Flutter Web (ZIP)');
+
+    // Maintenance guard blocks non-owners cleanly with SERVER_BUSY:
+    db.updateSettings({ maintenanceMode: true });
+    await assert.rejects(
+      builder.enqueueBuild({ userId: '999001', username: '@user', chatId: 999001, mode: 'release', fileBuffer: Buffer.from('void main(){}'), fileName: 'main.dart' }),
+      /SERVER_BUSY:/
+    );
   } finally {
     rich.send = origSend;
     rich.edit = origEdit;
-    db.updateSettings({ notifyChannelId: origSettings.notifyChannelId, notif: origSettings.notif });
+    db.updateSettings({ notifyChannelId: origSettings.notifyChannelId, notif: origSettings.notif, maintenanceMode: origSettings.maintenanceMode });
   }
 
-  console.log('   OK: Single-message channel reuse, GB formatting, and 2-role DB invariants passed.');
+  console.log('   OK: Single-message channel reuse, GB formatting, getGlobalBuildStats, maintenance guard, and 2-role DB invariants passed.');
 
   console.log('5. Verifying cleanup, default maxPerWorker=10, and strict Owner RBAC...');
   assert.ok(!fs.existsSync(path.join(__dirname, '../lib/features.js')), 'lib/features.js must be removed');
@@ -295,7 +358,7 @@ async function runTests() {
     message: { text, message_id: 10 },
     deleteMessage: async () => {}
   });
-  for (const ownerCmd of ['setgithub', 'addworker', 'delworker', 'setconcurrency', 'setuprepo', 'workers', 'listusers', 'setchannel']) {
+  for (const ownerCmd of ['setgithub', 'addworker', 'delworker', 'setconcurrency', 'setuprepo', 'workers', 'listusers', 'setchannel', 'maintenance']) {
     const fn = commandHandlers.get(ownerCmd);
     assert.ok(typeof fn === 'function', `Command /${ownerCmd} must be registered`);
     cardCalls.length = 0;
@@ -303,7 +366,15 @@ async function runTests() {
     assert.ok(cardCalls.some((h) => /AKSES DITOLAK/i.test(h)), `Non-owner /${ownerCmd} must be rejected`);
   }
 
-  for (const cbData of ['ff_gh_menu', 'ff_gh_prompt', 'ff_gh_add', 'ff_gh_sync', 'ff_gh_del_1', 'ff_notif_menu', 'ff_ch_prompt', 'ff_nt_queued', 'ff_user_list_1']) {
+  for (const userCmd of ['infra', 'status', 'tools', 'inspect', 'profile']) {
+    const fn = commandHandlers.get(userCmd);
+    assert.ok(typeof fn === 'function', `Command /${userCmd} must be registered`);
+    cardCalls.length = 0;
+    await fn({ ...nonOwnerCtx(`/${userCmd}`), telegram: { getMe: async () => ({ username: 'bot' }) } });
+    assert.ok(cardCalls.length > 0 && !cardCalls.some((h) => /\bundefined\b/.test(h)), `Command /${userCmd} must render cleanly without undefined`);
+  }
+
+  for (const cbData of ['ff_gh_menu', 'ff_gh_prompt', 'ff_gh_add', 'ff_gh_sync', 'ff_gh_del_1', 'ff_notif_menu', 'ff_ch_prompt', 'ff_nt_queued', 'ff_user_list_1', 'ff_maint_toggle']) {
     const matched = actionHandlers.find((h) => (typeof h.pattern === 'string' ? h.pattern === cbData : h.pattern.test(cbData)));
     assert.ok(matched, `Action handler for ${cbData} must exist`);
     alertAnswers.length = 0;
@@ -311,7 +382,7 @@ async function runTests() {
     await matched.fn({ from: { id: 123456 }, chat: { id: 123456 }, match });
     assert.ok(alertAnswers.some((a) => /khusus owner/i.test(a.text || '') && a.showAlert === true), `Non-owner callback ${cbData} must show owner-only alert`);
   }
-  console.log('   OK: Cleanup, config defaults, and Owner RBAC checks passed.');
+  console.log('   OK: Cleanup, config defaults, Tools/Infra commands, and Owner RBAC checks passed.');
 
   console.log('6. Verifying high-concurrency dispatch, repo lock, and idle GitHub repo auto-delete...');
   const origFetch = global.fetch;

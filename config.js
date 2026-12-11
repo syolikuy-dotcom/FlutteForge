@@ -37,11 +37,13 @@ module.exports = {
 
   build: {
     maxPerWorker: 10,
+    maxQueueSize: 100,
     pollIntervalMs: 5000,
     timeoutMs: 30 * 60 * 1000,
     maxUploadMb: process.env.TELEGRAM_API_ROOT ? 2000 : 20,
     maxUrlUploadMb: 2000,
     maxTelegramFileMb: process.env.TELEGRAM_API_ROOT ? 1950 : 49.5,
+    supportedChannels: ['stable', 'beta', 'master'],
     defaultPlugins: [
       'cupertino_icons: ^1.0.8',
       'http: ^1.2.2',
@@ -62,14 +64,14 @@ module.exports = {
       name: 'User',
       badge: '👤',
       unlimited: true,
-      modes: ['debug', 'release', 'aab', 'split-apk']
+      modes: ['debug', 'release', 'aab', 'split-apk', 'web']
     },
     owner: {
       key: 'owner',
       name: 'Owner',
       badge: '👑',
       unlimited: true,
-      modes: ['debug', 'release', 'aab', 'split-apk']
+      modes: ['debug', 'release', 'aab', 'split-apk', 'web']
     }
   },
 

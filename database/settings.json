@@ -10,5 +10,6 @@
   "flutterVersion": "",
   "publicDownloadUrl": "",
   "maxPerWorker": 10,
+  "maintenanceMode": false,
   "groupOnly": null
 }

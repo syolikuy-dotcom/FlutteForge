@@ -134,7 +134,8 @@ function rgbUrl(label, url) {
 
 function menuKeyboard(ctx) {
   const rows = [
-    [rgbCallback('🔨 Build Flutter', 'ff_build_menu'), rgbCallback('📜 History Build', 'ff_history')],
+    [rgbCallback('🔨 Build Flutter', 'ff_build_menu'), rgbCallback('🛠 Tools Menu', 'ff_tools')],
+    [rgbCallback('📊 Infrastruktur', 'ff_infra'), rgbCallback('📜 History Build', 'ff_history')],
     [rgbCallback('❓ Bantuan', 'help')]
   ];
 
@@ -151,10 +152,12 @@ function backToMenuKeyboard() {
 }
 
 function ownerMenuKeyboard() {
+  const maintOn = Boolean(db.getSettings().maintenanceMode);
   return Markup.inlineKeyboard([
     [rgbCallback('⚙️ MultiWorker GitHub', 'ff_gh_menu'), rgbCallback('🔔 Notif Channel', 'ff_notif_menu')],
     [rgbCallback('👥 List Member', 'ff_user_list_1'), rgbCallback('👑 List Owner', 'list_owner')],
-    [rgbCallback('📊 Antrian Build', 'ff_queue'), rgbCallback('⬅️ Menu Utama', 'menu')]
+    [rgbCallback(`🚦 Maintenance: ${maintOn ? 'ON' : 'OFF'}`, 'ff_maint_toggle'), rgbCallback('📊 Antrian Build', 'ff_queue')],
+    [rgbCallback('⬅️ Menu Utama', 'menu')]
   ]);
 }
 
@@ -218,19 +221,25 @@ async function sendMenu(ctx, options = {}) {
   const totalUsers = trackUser(ctx);
   const username = getDisplayUsername(ctx);
   const acct = db.getUserAccount(ctx.from.id, isOwner(ctx.from.id));
+  const maintOn = Boolean(db.getSettings().maintenanceMode);
 
-  const html = '<h2>✦ FlutterForge Bot ✦</h2>' +
-    '<blockquote>Cloud build aplikasi Flutter (Debug, Release, AAB, Split APK).</blockquote>' +
+  const html = `<h2>✦ ${rich.esc(config.botName || 'FlutterForge Bot')} ✦</h2>` +
+    '<blockquote>Layanan cloud build Flutter terpadu (APK Debug/Release, AAB, Split ABI, &amp; Flutter Web ZIP) dengan pengiriman langsung ke Telegram.</blockquote>' +
     rich.table(
-      ['Informasi', 'Detail'],
+      ['Akun & Layanan', 'Detail'],
       [
         ['Pengguna', `${username} (${ctx.from.id})`],
-        ['Role', `${acct.roleDef.badge} ${acct.roleDef.name}`],
-        ['Total Member', String(totalUsers || getTotalUserCount())],
+        ['Role & Akses', `${acct.roleDef.badge} ${acct.roleDef.name} · Gratis Tanpa Batas`],
+        ['Status Server', maintOn ? '🟡 Mode Maintenance' : '🟢 Siap Menerima Build'],
+        ['Total Member', `${totalUsers || getTotalUserCount()} pengguna`],
         ['Owner', config.ownerName || '@tzuyashop']
       ]
     ) +
-    '<br/><blockquote>Klik <b>Build Flutter</b> atau kirim file <code>.zip</code> / <code>.dart</code> maupun link Repo/Drive/ZIP ke chat ini.</blockquote>';
+    '<br/><blockquote><b>Kemampuan Utama:</b>\n' +
+    '• Auto-normalisasi proyek Flutter, single <code>.dart</code>, &amp; Gradle/SDK\n' +
+    '• Build langsung dari ZIP atau link GitHub, GitLab, Bitbucket, Google Drive\n' +
+    '• Tools pre-flight inspector, opsi channel/flag, &amp; monitor infrastruktur live\n\n' +
+    'Pilih menu di bawah atau kirim file <code>.zip</code> / <code>.dart</code> maupun link proyek ke chat ini.</blockquote>';
 
   return renderCard(ctx, html, menuKeyboard(ctx), options);
 }
@@ -238,17 +247,21 @@ async function sendMenu(ctx, options = {}) {
 async function sendHelp(ctx, options = {}) {
   ff?.clearPending(ctx.chat.id, ctx.from.id);
   const html = '<h2>❓ BANTUAN · FlutterForge Bot</h2>' +
-    '<blockquote>Pilih menu Build Flutter, atau kirim file (.zip / .dart) dan link proyek di chat privat.</blockquote>' +
+    '<blockquote>Panduan perintah dan alur penggunaan build cloud Flutter.</blockquote>' +
     rich.table(
       ['Command', 'Fungsi'],
       [
-        ['/start · /menu', 'Buka menu utama'],
-        ['/build', 'Pilih mode & upload proyek (.zip/.dart) atau link'],
-        ['/buildurl <url>', 'Build dari link GitHub Repo / Google Drive / ZIP'],
-        ['/queue', 'Lihat antrian build'],
-        ['/history', 'Lihat riwayat build'],
-        ['/cancelbuild <id>', 'Batalkan build dari antrian / proses berjalan'],
-        ['/cancel', 'Batalkan sesi upload aktif']
+        ['/start · /menu', 'Buka menu utama bot'],
+        ['/build', 'Pilih target output & kirim proyek (.zip/.dart/link)'],
+        ['/buildurl <url>', 'Build langsung dari link GitHub, GitLab, Bitbucket, Drive, atau ZIP'],
+        ['/inspect', 'Analisis struktur proyek Flutter sebelum memulai build'],
+        ['/tools', 'Buka Tools Menu (Inspector, Opsi Build, Profil, Infrastruktur)'],
+        ['/infra · /status', 'Pantau status server, ping API, antrian, CPU, RAM, & worker'],
+        ['/profile', 'Lihat statistik build dan opsi aktif akun kamu'],
+        ['/queue', 'Pantau daftar antrian build aktif'],
+        ['/history', 'Lihat riwayat build sebelumnya'],
+        ['/cancelbuild <id>', 'Batalkan build berdasarkan Build ID'],
+        ['/cancel', 'Batalkan sesi input yang sedang aktif']
       ]
     );
 
@@ -262,22 +275,24 @@ async function sendOwnerMenu(ctx, options = {}) {
   }
 
   const snap = ff?.builder?.getQueueSnapshot() || { workers: [], maxConcurrent: 0, maxPerWorker: 10 };
+  const maintOn = Boolean(db.getSettings().maintenanceMode);
   const html = '<h2>👑 OWNER MENU · FlutterForge Bot</h2>' +
     rich.table(
       ['Ringkasan Server', 'Status'],
       [
         ['Worker Aktif', `${snap.workers.filter((w) => w.healthy).length}/${snap.workers.length} akun`],
         ['Kapasitas Paralel', `${snap.maxConcurrent} slot (${snap.maxPerWorker}/worker)`],
+        ['Maintenance Mode', maintOn ? '🟡 AKTIF (User Baru Ditahan)' : '🟢 NONAKTIF'],
         ['Channel Notifikasi', db.getNotifyChannelId() || 'Belum diset'],
-        ['Pengiriman File', 'Langsung ke Telegram']
+        ['Pengiriman File', 'Langsung ke Telegram User']
       ]
     ) +
     '<br/><blockquote><b>Command Khusus Owner:</b>\n' +
     '<code>/setgithub &lt;token&gt;</code> · <code>/addworker &lt;token&gt;</code>\n' +
     '<code>/delworker &lt;no|user&gt;</code> · <code>/setconcurrency &lt;1-20&gt;</code>\n' +
     '<code>/setchannel &lt;id&gt;</code> · <code>/setuprepo</code>\n' +
-    '<code>/addowner &lt;id&gt;</code> · <code>/delowner &lt;id&gt;</code>\n' +
-    '<code>/listusers</code> · <code>/workers</code></blockquote>';
+    '<code>/maintenance [on|off]</code> · <code>/listusers</code> · <code>/workers</code>\n' +
+    '<code>/addowner &lt;id&gt;</code> · <code>/delowner &lt;id&gt;</code></blockquote>';
 
   return renderCard(ctx, html, ownerMenuKeyboard(), options);
 }
@@ -640,6 +655,7 @@ function startHttpServer() {
         maxUrlUploadMb: config.build?.maxUrlUploadMb || 2000,
         maxTelegramFileMb: config.build?.maxTelegramFileMb || 49,
         localBotApi: Boolean(config.telegramApiRoot),
+        maintenanceMode: Boolean(db.getSettings().maintenanceMode),
         queue: {
           running: queueSnap.running.length,
           waiting: queueSnap.waiting.length,
