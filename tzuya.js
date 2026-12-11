@@ -115,49 +115,41 @@ function nextRgbStyle() {
   return { style };
 }
 
-function toBoldSans(value) {
-  const normal = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const bold = '𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵';
-  const map = Object.fromEntries(Array.from(normal).map((char, index) => [char, Array.from(bold)[index]]));
-  return Array.from(String(value)).map((char) => map[char] || char).join('');
+function rgbCallback(label, action, fixedStyle = null) {
+  const { style } = fixedStyle ? { style: fixedStyle } : nextRgbStyle();
+  return { text: String(label || '').trim(), callback_data: action, style };
 }
 
-function rgbCallback(label, action) {
-  const { style } = nextRgbStyle();
-  return { text: toBoldSans(String(label).toLocaleUpperCase('id-ID')), callback_data: action, style };
-}
-
-function rgbUrl(label, url) {
-  const { style } = nextRgbStyle();
-  return { text: toBoldSans(String(label).toLocaleUpperCase('id-ID')), url, style };
+function rgbUrl(label, url, fixedStyle = null) {
+  const { style } = fixedStyle ? { style: fixedStyle } : nextRgbStyle();
+  return { text: String(label || '').trim(), url, style };
 }
 
 function menuKeyboard(ctx) {
   const rows = [
-    [rgbCallback('🔨 Build Flutter', 'ff_build_menu'), rgbCallback('🛠 Tools Menu', 'ff_tools')],
-    [rgbCallback('📊 Infrastruktur', 'ff_infra'), rgbCallback('📜 History Build', 'ff_history')],
-    [rgbCallback('❓ Bantuan', 'help')]
+    [rgbCallback('🔨 Build APK', 'ff_build_menu', 'success'), rgbCallback('🌐 Web to APK', 'ff_web2apk', 'success')],
+    [rgbCallback('🌐 Build Web', 'ff_mode_web', 'primary'), rgbCallback('🛠 Tools Menu', 'ff_tools', 'primary')],
+    [rgbCallback('📝 Lapor Bug', 'ff_report', 'danger'), rgbCallback('📊 Status Bot', 'ff_infra', 'danger')]
   ];
 
   if (isOwner(ctx.from.id)) {
-    rows.push([rgbCallback('👑 Owner Menu', 'owner_menu')]);
+    rows.push([rgbCallback('👑 Owner Menu', 'owner_menu', 'primary')]);
   }
-  rows.push([rgbUrl('📢 CH OWNER', 'https://t.me/offctzuya')]);
 
   return Markup.inlineKeyboard(rows);
 }
 
 function backToMenuKeyboard() {
-  return Markup.inlineKeyboard([[rgbCallback('⬅️ Kembali ke Menu', 'menu')]]);
+  return Markup.inlineKeyboard([[rgbCallback('🏠 Menu Utama', 'menu', 'primary')]]);
 }
 
 function ownerMenuKeyboard() {
   const maintOn = Boolean(db.getSettings().maintenanceMode);
   return Markup.inlineKeyboard([
-    [rgbCallback('⚙️ MultiWorker GitHub', 'ff_gh_menu'), rgbCallback('🔔 Notif Channel', 'ff_notif_menu')],
-    [rgbCallback('👥 List Member', 'ff_user_list_1'), rgbCallback('👑 List Owner', 'list_owner')],
-    [rgbCallback(`🚦 Maintenance: ${maintOn ? 'ON' : 'OFF'}`, 'ff_maint_toggle'), rgbCallback('📊 Antrian Build', 'ff_queue')],
-    [rgbCallback('⬅️ Menu Utama', 'menu')]
+    [rgbCallback('⚙️ MultiWorker GitHub', 'ff_gh_menu', 'primary'), rgbCallback('🔔 Notif Channel', 'ff_notif_menu', 'primary')],
+    [rgbCallback('👥 List Member', 'ff_user_list_1', 'success'), rgbCallback('👑 List Owner', 'list_owner', 'success')],
+    [rgbCallback(`🚦 Maintenance: ${maintOn ? 'ON' : 'OFF'}`, 'ff_maint_toggle', maintOn ? 'danger' : 'success'), rgbCallback('📊 Antrian Build', 'ff_queue', 'primary')],
+    [rgbCallback('🏠 Menu Utama', 'menu', 'danger')]
   ]);
 }
 
@@ -167,54 +159,68 @@ async function safeAnswer(ctx, text, showAlert = false) {
   } catch (_) {}
 }
 
+const lastMenuMsgByChat = new Map();
+
+function trackMenuMsg(chatId, msgId) {
+  if (chatId && msgId) lastMenuMsgByChat.set(String(chatId), msgId);
+}
+
+async function deletePreviousMenuMsg(ctx, options = {}) {
+  if (options.keepPrevious || !ctx?.chat?.id) return;
+  const chatIdStr = String(ctx.chat.id);
+  const cbMsg = ctx.callbackQuery?.message;
+  const cbHasDoc = Boolean(cbMsg?.document);
+  const cbMsgId = cbHasDoc ? null : (cbMsg?.message_id || null);
+  const trackedId = lastMenuMsgByChat.get(chatIdStr) || null;
+  const targets = [...new Set([cbMsgId, trackedId].filter(Boolean))];
+  for (const mid of targets) {
+    await rich.del(ctx.chat.id, mid);
+  }
+  lastMenuMsgByChat.delete(chatIdStr);
+}
+
 async function renderCard(ctx, caption, keyboard, options = {}) {
-  const isRichBlock = /<(?:h[1-6]|table|p|footer|details|summary)\b/i.test(String(caption || ''));
-  const tgCaption = isRichBlock ? rich.toTelegramHtml(caption) : String(caption || '');
-  const extra = { parse_mode: 'HTML', ...(keyboard || backToMenuKeyboard()) };
-  const preferEdit = Boolean(options.edit && ctx.callbackQuery?.message);
-  const hasPhoto = hasMenuImage();
-  const richImage = MENU_IMAGE_IS_REMOTE ? MENU_IMAGE_PATH : '';
-  const richPayload = isRichBlock
-    ? { richHtml: caption, keyboard, image: richImage }
-    : { tg: caption, keyboard, image: richImage };
+  const rawStr = String(caption || '');
+  const hasExpandable = /<blockquote\b[^>]*expandable/i.test(rawStr);
+  const forceTg = Boolean(options.forceTelegramHtml || hasExpandable);
+  const isRichBlock = !forceTg && /<(?:h[1-6]|table|p|footer|details|summary|hr)\b/i.test(rawStr);
+  const tgCaption = isRichBlock ? rich.toTelegramHtml(rawStr) : rawStr;
+  const finalKb = keyboard || backToMenuKeyboard();
+  const extra = { parse_mode: 'HTML', ...finalKb };
+  const hasPhoto = !options.noPhoto && hasMenuImage();
 
-  if (preferEdit && ctx.callbackQuery.message.message_id) {
-    if (await rich.tryEdit(ctx.chat.id, ctx.callbackQuery.message.message_id, richPayload)) return null;
-  } else {
-    const sentRich = await rich.trySend(ctx.chat.id, richPayload);
-    if (sentRich) return sentRich;
-  }
+  // Delete-then-send anti-spam transition (unless explicitly keeping previous)
+  await deletePreviousMenuMsg(ctx, options);
 
-  if (preferEdit) {
+  let sent = null;
+  if (hasPhoto && options.withBanner && tgCaption.length <= 1000) {
     try {
-      if (hasPhoto && ctx.callbackQuery?.message?.photo && tgCaption.length <= 1000) {
-        return await ctx.editMessageCaption(tgCaption, extra);
-      }
-      if (!ctx.callbackQuery?.message?.photo) {
-        return await ctx.editMessageText(tgCaption, extra);
-      }
-    } catch (error) {
-      const message = String(error?.message || '');
-      if (!message.includes('message is not modified')) {
-        console.error('[EDIT MESSAGE ERROR]', error);
-      }
-      if (message.includes('message is not modified')) return null;
-    }
-  }
-
-  if (hasPhoto && tgCaption.length <= 1000) {
-    try {
-      return await ctx.replyWithPhoto(menuPhotoSource(), { caption: tgCaption, ...extra });
+      sent = await ctx.replyWithPhoto(menuPhotoSource(), { caption: tgCaption, ...extra });
     } catch (error) {
       console.error('[SEND PHOTO ERROR]', error);
     }
   }
 
-  return (ctx.replyPlain || ctx.reply.bind(ctx))(tgCaption, extra);
+  if (!sent && !forceTg) {
+    const richImage = !options.noPhoto && MENU_IMAGE_IS_REMOTE ? MENU_IMAGE_PATH : '';
+    const richPayload = isRichBlock
+      ? { richHtml: rawStr, keyboard: finalKb, image: richImage }
+      : { tg: rawStr, keyboard: finalKb, image: richImage };
+    sent = await rich.trySend(ctx.chat.id, richPayload);
+  }
+
+  if (!sent) {
+    sent = await (ctx.replyPlain || ctx.reply.bind(ctx))(tgCaption, extra);
+  }
+
+  if (sent?.message_id) {
+    trackMenuMsg(ctx.chat.id, sent.message_id);
+  }
+  return sent;
 }
 
 // =========================================================
-// CORE SCREENS (ALL RICH MESSAGE CARDS, NO REMOVED MENUS)
+// CORE SCREENS (ALL RICH / BLOCKQUOTE CARDS, ANTI-SPAM DELETE+SEND)
 // =========================================================
 async function sendMenu(ctx, options = {}) {
   ff?.clearPending(ctx.chat.id, ctx.from.id);
@@ -222,50 +228,52 @@ async function sendMenu(ctx, options = {}) {
   const username = getDisplayUsername(ctx);
   const acct = db.getUserAccount(ctx.from.id, isOwner(ctx.from.id));
   const maintOn = Boolean(db.getSettings().maintenanceMode);
+  const statusLine = maintOn ? '🟡 Maintenance' : '🎉 Gratis';
 
-  const html = `<h2>✦ ${rich.esc(config.botName || 'FlutterForge Bot')} ✦</h2>` +
-    '<blockquote>Layanan cloud build Flutter terpadu (APK Debug/Release, AAB, Split ABI, &amp; Flutter Web ZIP) dengan pengiriman langsung ke Telegram.</blockquote>' +
-    rich.table(
-      ['Akun & Layanan', 'Detail'],
-      [
-        ['Pengguna', `${username} (${ctx.from.id})`],
-        ['Role & Akses', `${acct.roleDef.badge} ${acct.roleDef.name} · Gratis Tanpa Batas`],
-        ['Status Server', maintOn ? '🟡 Mode Maintenance' : '🟢 Siap Menerima Build'],
-        ['Total Member', `${totalUsers || getTotalUserCount()} pengguna`],
-        ['Owner', config.ownerName || '@tzuyashop']
-      ]
-    ) +
-    '<br/><blockquote><b>Kemampuan Utama:</b>\n' +
-    '• Auto-normalisasi proyek Flutter, single <code>.dart</code>, &amp; Gradle/SDK\n' +
-    '• Build langsung dari ZIP atau link GitHub, GitLab, Bitbucket, Google Drive\n' +
-    '• Tools pre-flight inspector, opsi channel/flag, &amp; monitor infrastruktur live\n\n' +
-    'Pilih menu di bawah atau kirim file <code>.zip</code> / <code>.dart</code> maupun link proyek ke chat ini.</blockquote>';
+  const tgHtml =
+    `✨ <b>${rich.esc(config.botName || 'FlutterForge Bot')}</b>\n` +
+    `<i>Cloud Build Flutter APK, AAB &amp; Web</i>\n\n` +
+    `<blockquote>👋 <b>Halo</b>, ${rich.esc(username)}\n` +
+    `🎖 <b>Role</b> : ${rich.esc(acct.roleDef.name)}\n` +
+    `⚙ <b>Akses</b> : FREE (${totalUsers || getTotalUserCount()} member)\n` +
+    `🚦 <b>Status</b> : ${statusLine}</blockquote>\n` +
+    `<blockquote expandable>🚀 <b>FITUR UTAMA</b>\n` +
+    `• MultiWorker cepat (ARM64 + Gradle Cache)\n` +
+    `• Antrian paralel &amp; auto-resume restart\n` +
+    `• Build dari ZIP, .dart, URL &amp; Web to APK\n` +
+    `• Tools Editor APK, Web Source &amp; Inspector\n` +
+    `• Owner : ${rich.esc(config.ownerName || '@tzuyashop')}</blockquote>\n` +
+    `<i>Pilih menu di bawah atau kirim file proyek .zip / .dart / URL ✨</i>`;
 
-  return renderCard(ctx, html, menuKeyboard(ctx), options);
+  return renderCard(ctx, tgHtml, menuKeyboard(ctx), {
+    ...options,
+    forceTelegramHtml: true,
+    withBanner: true
+  });
 }
 
 async function sendHelp(ctx, options = {}) {
   ff?.clearPending(ctx.chat.id, ctx.from.id);
-  const html = '<h2>❓ BANTUAN · FlutterForge Bot</h2>' +
-    '<blockquote>Panduan perintah dan alur penggunaan build cloud Flutter.</blockquote>' +
+  const html = '<h2>❓ PANDUAN · FlutterForge Bot</h2><hr/>' +
+    '<blockquote>Panduan perintah dan alur penggunaan cloud build Flutter.</blockquote>' +
     rich.table(
       ['Command', 'Fungsi'],
       [
         ['/start · /menu', 'Buka menu utama bot'],
         ['/build', 'Pilih target output & kirim proyek (.zip/.dart/link)'],
-        ['/buildurl <url>', 'Build langsung dari link GitHub, GitLab, Bitbucket, Drive, atau ZIP'],
-        ['/inspect', 'Analisis struktur proyek Flutter sebelum memulai build'],
-        ['/tools', 'Buka Tools Menu (Inspector, Opsi Build, Profil, Infrastruktur)'],
-        ['/infra · /status', 'Pantau status server, ping API, antrian, CPU, RAM, & worker'],
-        ['/profile', 'Lihat statistik build dan opsi aktif akun kamu'],
-        ['/queue', 'Pantau daftar antrian build aktif'],
-        ['/history', 'Lihat riwayat build sebelumnya'],
+        ['/web2apk <url> [nama]', 'Ubah website menjadi APK Android WebView'],
+        ['/buildurl <url>', 'Build langsung dari GitHub, GitLab, Bitbucket, Drive, ZIP'],
+        ['/inspect', 'Analisis struktur proyek Flutter sebelum build'],
+        ['/tools', 'Buka Tools Menu (Editor APK, Web Source, Inspector, Opsi)'],
+        ['/infra · /status', 'Pantau infrastruktur server, ping API, CPU, RAM, SSD'],
+        ['/queue', 'Pantau status build berjalan & antrian'],
+        ['/lapor', 'Kirim laporan bug/kendala langsung ke owner'],
         ['/cancelbuild <id>', 'Batalkan build berdasarkan Build ID'],
         ['/cancel', 'Batalkan sesi input yang sedang aktif']
       ]
     );
 
-  return renderCard(ctx, html, backToMenuKeyboard(), options);
+  return renderCard(ctx, html, backToMenuKeyboard(), { ...options, noPhoto: true });
 }
 
 async function sendOwnerMenu(ctx, options = {}) {
@@ -396,7 +404,11 @@ ff = flutterforge.register({
   renderCard,
   backToMenuKeyboard,
   ownerMenuKeyboard,
-  getDisplayUsername
+  getDisplayUsername,
+  getOwnerIds: () => [...new Set([String(config.ownerId), ...getOwners().map(String)])],
+  trackMenuMsg,
+  hasMenuImage,
+  menuPhotoSource
 });
 
 // =========================================================
@@ -715,6 +727,7 @@ async function launch() {
       .then((user) => {
         db.updateWorkerMeta(w.id, { login: user.login, repo: w.repo, healthy: true });
         console.log(`[GITHUB WORKER #${w.index}] Ready: @${user.login}`);
+        ff?.builder?.recoverInterruptedBuilds().catch(() => {});
       })
       .catch((err) => {
         db.updateWorkerMeta(w.id, { healthy: false });

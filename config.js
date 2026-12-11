@@ -27,7 +27,7 @@ module.exports = {
   github: {
     token: process.env.GITHUB_TOKEN || '',
     workerTokens: process.env.GITHUB_WORKERS || '',
-    repoName: process.env.GITHUB_REPO || 'flutterforge-builds',
+    repoName: process.env.GITHUB_REPO || 'WORK-1',
     privateRepo: true,
     flutterChannel: process.env.FLUTTER_CHANNEL || 'stable',
     flutterVersion: process.env.FLUTTER_VERSION || '',
@@ -38,7 +38,7 @@ module.exports = {
   build: {
     maxPerWorker: 10,
     maxQueueSize: 100,
-    pollIntervalMs: 5000,
+    pollIntervalMs: 3000,
     timeoutMs: 30 * 60 * 1000,
     maxUploadMb: process.env.TELEGRAM_API_ROOT ? 2000 : 20,
     maxUrlUploadMb: 2000,

@@ -58,7 +58,10 @@ async function runTests() {
     runBlocks.push(blockLines.join('\n'));
   }
   assert.ok(!github.WORKFLOW_YAML.includes('cache: "gradle"') && !github.WORKFLOW_YAML.includes("cache: 'gradle'"), 'setup-java must not use cache: gradle (breaks remote/dart/no-android projects)');
-  assert.ok(github.WORKFLOW_YAML.includes('--target-platform android-arm64'), 'WORKFLOW_YAML must auto-optimize >47.7MB APKs to arm64 for direct Telegram delivery');
+  assert.ok(github.WORKFLOW_YAML.includes('uses: actions/cache@v4') && github.WORKFLOW_YAML.includes('~/.gradle/caches'), 'WORKFLOW_YAML must cache ~/.gradle/caches via actions/cache@v4');
+  assert.ok(!github.WORKFLOW_YAML.includes('Run Flutter Analyze'), 'WORKFLOW_YAML must not run blocking Flutter Analyze step');
+  assert.ok(github.WORKFLOW_YAML.includes('*arm64-v8a*.apk'), 'WORKFLOW_YAML split-apk collect step must pick strictly 1 primary APK');
+  assert.ok(github.WORKFLOW_YAML.includes('--target-platform android-arm64'), 'WORKFLOW_YAML must default APK builds to arm64 for fast build & direct Telegram delivery');
   assert.ok(!github.publishReleaseFallback, 'publishReleaseFallback must be removed');
   assert.ok(runBlocks.length >= 6, `Expected >=6 run: blocks in WORKFLOW_YAML, got ${runBlocks.length}`);
   for (const block of runBlocks) {
@@ -128,6 +131,8 @@ async function runTests() {
   assert.ok(fs.readFileSync(path.join(simProj, 'android/settings.gradle'), 'utf8').includes('2.2.20'), 'settings.gradle Kotlin should align to 2.2.20');
   assert.ok(fs.readFileSync(path.join(simProj, 'android/build.gradle'), 'utf8').includes('gradle:9.0.0'), 'root build.gradle AGP should align to 9.0.0');
   assert.ok(fs.readFileSync(path.join(simProj, 'android/app/build.gradle'), 'utf8').includes('signingConfigs.debug'), 'Missing key.properties should switch release signing to debug');
+  assert.ok(fs.readFileSync(path.join(simProj, 'android/gradle.properties'), 'utf8').includes('org.gradle.caching=true'), 'PY_ANDROID_ALIGN must enable Gradle caching');
+  assert.ok(fs.readFileSync(path.join(simProj, 'android/app/src/main/AndroidManifest.xml'), 'utf8').includes('android.permission.INTERNET'), 'PY_ANDROID_ALIGN must ensure INTERNET permission');
 
   // Test PY_SELF_HEAL (namespace, desugaring, minSdk, compileSdk, multidex, google-services.json, android:exported, ndkVersion, flavor, tree-shake)
   const fakePluginDir = path.join(simProj, 'android/fake_plugin');
@@ -243,8 +248,11 @@ async function runTests() {
   assert.throws(() => normalizer.parseRemoteSource('http://10.0.0.5/secret.zip'), /privat|lokal/i);
   console.log('   OK: Normalizer, GitLab/Bitbucket/2GB URL parser, inspectProject, SSRF guard, and ZIP disk roundtrip passed.');
 
-  console.log('4. Testing builder formatting, anti-spam single channel card, and role invariants...');
+  console.log('4. Testing builder formatting, single-app ZIP name matching, anti-spam channel card, and role invariants...');
   assert.strictEqual(builderMod.formatBytes(1.5 * 1024 * 1024 * 1024), '1.50 GB');
+  assert.strictEqual(builderMod.buildMatchedOutputFilename('TokoOnline_v2.zip', 'app-release.apk', 'release'), 'TokoOnline_v2.apk');
+  assert.strictEqual(builderMod.buildMatchedOutputFilename('MyStore.zip', 'app-release.aab', 'aab'), 'MyStore.aab');
+  assert.strictEqual(builderMod.buildMatchedOutputFilename('MyWeb.zip', 'flutter-web-build.zip', 'web'), 'MyWeb.zip');
 
   const hugeBadChars = "'<>&\"".repeat(200);
   const safeCap = builderMod.buildSafeErrorCaption({ id: 'FFTEST01', appName: 'Demo<App>', mode: 'release' }, 'Fail', hugeBadChars);
@@ -269,7 +277,8 @@ async function runTests() {
     const builder = builderMod.createBuilder({
       telegram: { sendDocument: async () => {} },
       rgbCallback: (label, data) => ({ text: label, callback_data: data }),
-      isOwner: (id) => String(id) === '8809271296'
+      isOwner: (id) => String(id) === '8809271296',
+      disableRecovery: true
     });
 
     const failRes = await builder.notifyChannel('failed', '<h2>Test</h2>');
@@ -366,13 +375,17 @@ async function runTests() {
     assert.ok(cardCalls.some((h) => /AKSES DITOLAK/i.test(h)), `Non-owner /${ownerCmd} must be rejected`);
   }
 
-  for (const userCmd of ['infra', 'status', 'tools', 'inspect', 'profile']) {
+  for (const userCmd of ['infra', 'status', 'tools', 'inspect']) {
     const fn = commandHandlers.get(userCmd);
     assert.ok(typeof fn === 'function', `Command /${userCmd} must be registered`);
     cardCalls.length = 0;
     await fn({ ...nonOwnerCtx(`/${userCmd}`), telegram: { getMe: async () => ({ username: 'bot' }) } });
     assert.ok(cardCalls.length > 0 && !cardCalls.some((h) => /\bundefined\b/.test(h)), `Command /${userCmd} must render cleanly without undefined`);
   }
+  assert.ok(!commandHandlers.has('profile') && !commandHandlers.has('history'), 'Commands /profile and /history must be removed');
+  assert.ok(!tzuyaSrc.includes('Channel Owner') && !tzuyaSrc.includes('toBoldSans'), 'Channel Owner button & oversized toBoldSans text must be removed');
+  assert.ok(!actionHandlers.some((h) => h.pattern === 'ff_profile' || h.pattern === 'ff_history'), 'ff_profile and ff_history callbacks must be removed');
+  assert.ok(actionHandlers.some((h) => h.pattern === 'ff_opt_universal'), 'ff_opt_universal toggle must be registered');
 
   for (const cbData of ['ff_gh_menu', 'ff_gh_prompt', 'ff_gh_add', 'ff_gh_sync', 'ff_gh_del_1', 'ff_notif_menu', 'ff_ch_prompt', 'ff_nt_queued', 'ff_user_list_1', 'ff_maint_toggle']) {
     const matched = actionHandlers.find((h) => (typeof h.pattern === 'string' ? h.pattern === cbData : h.pattern.test(cbData)));
@@ -382,7 +395,7 @@ async function runTests() {
     await matched.fn({ from: { id: 123456 }, chat: { id: 123456 }, match });
     assert.ok(alertAnswers.some((a) => /khusus owner/i.test(a.text || '') && a.showAlert === true), `Non-owner callback ${cbData} must show owner-only alert`);
   }
-  console.log('   OK: Cleanup, config defaults, Tools/Infra commands, and Owner RBAC checks passed.');
+  console.log('   OK: Cleanup, config defaults, removed profile/history/channel-owner, and Owner RBAC checks passed.');
 
   console.log('6. Verifying high-concurrency dispatch, repo lock, and idle GitHub repo auto-delete...');
   const origFetch = global.fetch;
@@ -422,6 +435,7 @@ async function runTests() {
   let ensureRepoCalls = 0;
   let deleteRepoCalls = 0;
   let addedTestWorker = null;
+  const origDel = rich.del;
 
   try {
     rich.send = async () => ({ message_id: 888 });
@@ -431,16 +445,23 @@ async function runTests() {
     addedTestWorker = db.addGithubWorker({
       token: 'ghp_testtoken123',
       login: 'mockworker',
-      repo: 'flutterforge-builds',
       replacePrimary: false
     });
+    const addedTestWorker2 = db.addGithubWorker({
+      token: 'ghp_testtoken456',
+      login: 'mockworker2',
+      replacePrimary: false
+    });
+    assert.strictEqual(addedTestWorker.repo, 'WORK-1', 'Default repo name for worker #1 must be WORK-1');
+    assert.strictEqual(addedTestWorker2.repo, 'WORK-2', 'Default repo name for worker #2 must be WORK-2');
+    db.removeGithubWorker(addedTestWorker2.id);
     db.updateWorkerMeta(addedTestWorker.id, { healthy: true });
     db.updateSettings({ maxPerWorker: 5 });
 
     github.ensureBuildRepo = async () => {
       ensureRepoCalls += 1;
       await new Promise((r) => setTimeout(r, 20));
-      return { owner: 'mockworker', repo: 'flutterforge-builds', defaultBranch: 'main', created: ensureRepoCalls === 1 };
+      return { owner: 'mockworker', repo: 'WORK-1', defaultBranch: 'main', created: ensureRepoCalls === 1 };
     };
     github.pushDirectoryToBranch = async () => {};
     github.dispatchBuildWorkflow = async () => {
@@ -461,6 +482,7 @@ async function runTests() {
     };
     github.deleteBranch = async () => {};
     let deliveredCount = 0;
+    const deliveredNames = [];
     github.deleteRepo = async () => {
       assert.strictEqual(deliveredCount, 4, 'Repo auto-delete must NOT run until all builds finish delivering to users');
       deleteRepoCalls += 1;
@@ -469,23 +491,29 @@ async function runTests() {
 
     const builderCon = builderMod.createBuilder({
       telegram: {
-        sendDocument: async () => {
+        sendDocument: async (_chatId, doc) => {
           await new Promise((r) => setTimeout(r, 80));
+          deliveredNames.push(doc?.filename || '');
           deliveredCount += 1;
         }
       },
       rgbCallback: (label, data) => ({ text: label, callback_data: data }),
-      isOwner: (id) => String(id) === '8809271296'
+      isOwner: (id) => String(id) === '8809271296',
+      disableRecovery: true
     });
 
-    const sampleDart = Buffer.from("import 'package:flutter/material.dart';\nvoid main() => runApp(const SizedBox());");
+    const sampleZipCon = new AdmZip();
+    sampleZipCon.addFile('pubspec.yaml', Buffer.from('name: generic_internal\nversion: 1.0.0\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\n'));
+    sampleZipCon.addFile('lib/main.dart', Buffer.from("import 'package:flutter/material.dart';\nvoid main() => runApp(const SizedBox());"));
+    const sampleZipBuf = sampleZipCon.toBuffer();
+
     await Promise.all([1, 2, 3, 4].map((n) => builderCon.enqueueBuild({
       userId: `700${n}`,
       username: `@user${n}`,
       chatId: 7000 + n,
-      mode: 'release',
-      fileBuffer: sampleDart,
-      fileName: `app_${n}.dart`
+      mode: n === 4 ? 'split-apk' : 'release',
+      fileBuffer: sampleZipBuf,
+      fileName: `TokoKu_${n}.zip`
     })));
 
     // Wait briefly for simulated runs + delivery + idle deleteRepo lock to settle
@@ -497,17 +525,221 @@ async function runTests() {
     }
 
     assert.ok(peakConcurrent > 2, `Expected >2 concurrent builds, got ${peakConcurrent}`);
-    assert.strictEqual(deliveredCount, 4, 'All 4 builds must deliver APK to users');
+    assert.strictEqual(deliveredCount, 4, 'Strictly 1 APK per build (4 total across release & split-apk) must be delivered');
+    for (const n of [1, 2, 3, 4]) {
+      assert.ok(deliveredNames.includes(`TokoKu_${n}.apk`), `Delivered filename must match uploaded ZIP (TokoKu_${n}.apk), got ${deliveredNames.join(', ')}`);
+    }
     assert.ok(deleteRepoCalls >= 1, `Expected idle repo auto-delete call, got ${deleteRepoCalls}`);
-    console.log(`   OK: Parallel builds peaked at ${peakConcurrent} (>2), all 4 delivered before idle repo cleanup (${deleteRepoCalls}x).`);
+    console.log(`   OK: Parallel builds peaked at ${peakConcurrent} (>2), strictly 1 ZIP-matched APK each (${deliveredNames.join(', ')}), cleanup (${deleteRepoCalls}x).`);
   } finally {
     Object.assign(github, origGithubFns);
     rich.send = origSend;
     rich.edit = origEdit;
+    rich.del = origDel;
     if (addedTestWorker?.id) db.removeGithubWorker(addedTestWorker.id);
     if (origBuildsRaw !== null) fs.writeFileSync(buildsPath, origBuildsRaw);
     if (origLimitRaw !== null) fs.writeFileSync(limitPath, origLimitRaw);
     db.updateSettings({ maxPerWorker: origSettings2.maxPerWorker });
+  }
+
+  console.log('7. Testing ZIP patchers, Web2APK, Get Website, Emoji/Icon Inspector, & rich.replace anti-spam...');
+  const toolTmpDir = makeTmp('ff-tools-');
+  const sampleZip = new AdmZip();
+  sampleZip.addFile('pubspec.yaml', Buffer.from('name: demo_old\nversion: 1.0.0\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\n  cupertino_icons: ^1.0.8\nflutter:\n  uses-material-design: true\n'));
+  sampleZip.addFile('lib/main.dart', Buffer.from("import 'package:flutter/material.dart';\nimport 'package:demo_old/home.dart';\nvoid main() => runApp(MaterialApp(title: 'OldApp', theme: ThemeData(seedColor: const Color(0xFF112233))));\nconst apiUrl = 'https://old.example.com/api';\nconst emoji = '🚀';\nconst ico = Icons.home;\n"));
+  sampleZip.addFile('lib/home.dart', Buffer.from('class Home {}'));
+  sampleZip.addFile('android/app/src/main/AndroidManifest.xml', Buffer.from('<manifest package="com.old.demo"><application android:label="OldApp"></application></manifest>'));
+  sampleZip.addFile('android/app/src/main/kotlin/com/old/demo/MainActivity.kt', Buffer.from('package com.old.demo\n\nimport io.flutter.embedding.android.FlutterActivity\nclass MainActivity: FlutterActivity()\n'));
+  sampleZip.addFile('android/app/build.gradle', Buffer.from('android {\n  namespace "com.old.demo"\n  defaultConfig {\n    applicationId "com.old.demo"\n  }\n}\n'));
+  sampleZip.addFile('android/app/src/main/res/values/colors.xml', Buffer.from('<resources><color name="ic_launcher_background">#112233</color></resources>'));
+  sampleZip.addFile('web/index.html', Buffer.from('<html><head><title>OldApp</title></head><body></body></html>'));
+  sampleZip.addFile('web/manifest.json', Buffer.from(JSON.stringify({ name: 'OldApp', short_name: 'OldApp', theme_color: '#112233' })));
+  sampleZip.addFile('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', Buffer.from('PNG_FAKE_ICON_BYTES_12345678901234567890'));
+  const sampleZipPath = path.join(toolTmpDir, 'sample.zip');
+  sampleZip.writeZip(sampleZipPath);
+
+  const outAppNameZip = path.join(toolTmpDir, 'appname.zip');
+  const nameRes = normalizer.patchZipAppName(sampleZipPath, outAppNameZip, 'LunaMusic');
+  assert.strictEqual(nameRes.newName, 'LunaMusic');
+  assert.ok(nameRes.changes >= 3);
+  assert.ok(new AdmZip(outAppNameZip).readAsText('android/app/src/main/AndroidManifest.xml').includes('android:label="LunaMusic"'));
+
+  const outPkgZip = path.join(toolTmpDir, 'pkg.zip');
+  const pkgRes = normalizer.patchZipPackageId(sampleZipPath, outPkgZip, 'com.lunar.musicapp');
+  assert.strictEqual(pkgRes.packageId, 'com.lunar.musicapp');
+  assert.strictEqual(pkgRes.dartPkgName, 'musicapp');
+  const pkgZipObj = new AdmZip(outPkgZip);
+  assert.ok(pkgZipObj.readAsText('android/app/build.gradle').includes('applicationId "com.lunar.musicapp"'));
+  assert.ok(pkgZipObj.readAsText('lib/main.dart').includes('package:musicapp/home.dart'));
+  assert.ok(!pkgZipObj.getEntry('android/app/src/main/kotlin/com/old/demo/MainActivity.kt'), 'Old MainActivity.kt path must be removed');
+  assert.ok(pkgZipObj.readAsText('android/app/src/main/kotlin/com/lunar/musicapp/MainActivity.kt').includes('package com.lunar.musicapp'), 'New MainActivity.kt package path & header must match');
+
+  const outDomainZip = path.join(toolTmpDir, 'domain.zip');
+  const domRes = normalizer.patchZipDomain(sampleZipPath, outDomainZip, 'old.example.com', 'new.lunar.dev');
+  assert.ok(domRes.changes >= 1);
+  assert.ok(new AdmZip(outDomainZip).readAsText('lib/main.dart').includes('https://new.lunar.dev/api'));
+
+  const outColorZip = path.join(toolTmpDir, 'color.zip');
+  const colRes = normalizer.patchZipThemeColor(sampleZipPath, outColorZip, '#10B981');
+  assert.strictEqual(colRes.hexColor, '#10B981');
+  assert.ok(new AdmZip(outColorZip).readAsText('android/app/src/main/res/values/colors.xml').includes('#10B981'));
+  assert.ok(new AdmZip(outColorZip).readAsText('lib/main.dart').includes('0xFF10B981'));
+
+  const outIconZip = path.join(toolTmpDir, 'icon.zip');
+  const realJpgIcon = execFileSync('convert', ['-size', '32x32', 'xc:#2563EB', 'jpg:-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const icoRes = normalizer.patchZipIcon(sampleZipPath, outIconZip, realJpgIcon);
+  assert.strictEqual(icoRes.written, 7);
+  const convertedPng = new AdmZip(outIconZip).readFile('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png');
+  assert.strictEqual(convertedPng.slice(0, 4).toString('hex'), '89504e47', 'JPEG icon must be converted to real PNG bytes');
+
+  const emojiRep = normalizer.inspectEmojiAndIcons(sampleZipPath, 'sample.zip');
+  assert.strictEqual(emojiRep.appName, 'demo_old');
+  assert.ok(emojiRep.emojiCount >= 1 && emojiRep.materialIconsUsed >= 1 && emojiRep.iconCount >= 1);
+
+  assert.throws(() => normalizer.assertSafePublicHttpUrl('http://127.0.0.1:3000'), /privat|lokal/i);
+  const w2a = normalizer.generateWebToApkWorkspace({ url: 'https://example.org/app', appName: 'Example App' });
+  tmpCleanup.push(w2a.workDir);
+  assert.ok(fs.readFileSync(path.join(w2a.projectDir, 'pubspec.yaml'), 'utf8').includes('webview_flutter:'));
+  assert.ok(fs.readFileSync(path.join(w2a.projectDir, 'lib/main.dart'), 'utf8').includes('https://example.org/app'));
+
+  // Mock fetch for fetchWebsiteSourceArchive
+  const origFetch2 = global.fetch;
+  let webArchiveDir = null;
+  try {
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '<html><head><title>Lunar Site</title><link rel="stylesheet" href="/style.css"></head><body><script src="/app.js"></script></body></html>'
+    });
+    const webArch = await normalizer.fetchWebsiteSourceArchive('https://example.org');
+    webArchiveDir = webArch.workDir;
+    assert.ok(fs.existsSync(webArch.zipPath));
+    assert.strictEqual(webArch.pageTitle, 'Lunar Site');
+    assert.strictEqual(webArch.assetCount, 2);
+  } finally {
+    global.fetch = origFetch2;
+    if (webArchiveDir) tmpCleanup.push(webArchiveDir);
+  }
+
+  // Verify rich.replace deletes old message before sending replacement, and preserves <blockquote expandable>
+  const richCalls = [];
+  rich.init({
+    deleteMessage: async (c, m) => { richCalls.push({ op: 'del', c, m }); return true; },
+    sendMessage: async (c, text, extra) => { richCalls.push({ op: 'send', c, text, extra }); return { message_id: 999 }; },
+    editMessageText: async () => true
+  });
+  await rich.replace(555, 111, { tg: '<blockquote expandable>Expand me</blockquote>' });
+  assert.strictEqual(richCalls[0].op, 'del');
+  assert.strictEqual(richCalls[0].m, 111);
+  assert.strictEqual(richCalls[1].op, 'send');
+  assert.ok(richCalls[1].text.includes('<blockquote expandable>'));
+
+  // Verify Screenshot 10-14 callbacks & commands (/lapor, /web2apk, ff_tool_*, /start expandable quote, document delete guard)
+  assert.ok(tzuyaSrc.includes('<blockquote expandable>'), '/start menu must render native expandable blockquote');
+  assert.ok(tzuyaSrc.includes('cbHasDoc'), 'deletePreviousMenuMsg must preserve delivered document messages');
+  assert.ok(commandHandlers.has('lapor') && commandHandlers.has('report') && commandHandlers.has('web2apk'), 'Commands /lapor, /report, and /web2apk must be registered');
+  for (const newCb of ['ff_web2apk', 'ff_report', 'ff_report_cancel', 'ff_tool_color', 'ff_tool_domain', 'ff_tool_icon', 'ff_tool_appname', 'ff_tool_rename', 'ff_tool_getweb', 'ff_tool_checkicon']) {
+    assert.ok(actionHandlers.some((h) => (typeof h.pattern === 'string' ? h.pattern === newCb : h.pattern.test(newCb))), `Action ${newCb} must be registered`);
+  }
+  console.log('   OK: ZIP patchers (MainActivity + JPEG->PNG), Web2APK, Get Website, Emoji/Icon Inspector, rich.replace, and screenshot flows passed.');
+
+  console.log('8. Verifying zero-restart crash recovery (re-attaching active GitHub build without restarting)...');
+  const activeJobsFile = path.join(__dirname, '../database/active_jobs.json');
+  const origActiveRaw = fs.existsSync(activeJobsFile) ? fs.readFileSync(activeJobsFile, 'utf8') : null;
+  const origBuildsRaw8 = fs.existsSync(buildsPath) ? fs.readFileSync(buildsPath, 'utf8') : null;
+  const origGithubFns8 = {
+    pushDirectoryToBranch: github.pushDirectoryToBranch,
+    dispatchBuildWorkflow: github.dispatchBuildWorkflow,
+    getRunAndJobs: github.getRunAndJobs,
+    downloadArtifactOutputs: github.downloadArtifactOutputs,
+    deleteBranch: github.deleteBranch,
+    deleteRepo: github.deleteRepo
+  };
+  let recWorker = null;
+  try {
+    rich.send = async () => ({ message_id: 950 });
+    rich.edit = async () => true;
+    rich.del = async () => true;
+
+    recWorker = db.addGithubWorker({ token: 'ghp_recoverytoken999', login: 'recworker', replacePrimary: false });
+    db.updateWorkerMeta(recWorker.id, { healthy: true });
+
+    let rePushed = false;
+    let reDispatched = false;
+    let recoveredDelivered = false;
+    let recoveredDeletedRepo = '';
+
+    github.pushDirectoryToBranch = async () => { rePushed = true; };
+    github.dispatchBuildWorkflow = async () => { reDispatched = true; };
+    github.getRunAndJobs = async () => ({
+      run: { id: 987654, status: 'completed', conclusion: 'success' },
+      job: { id: 222, steps: [] }
+    });
+    github.downloadArtifactOutputs = async (_o, _r, _id, jobId, outDir) => {
+      fs.mkdirSync(outDir, { recursive: true });
+      const apkFile = path.join(outDir, `${jobId}-release.apk`);
+      fs.writeFileSync(apkFile, Buffer.from('RECOVERED_APK'));
+      return [{ file: apkFile, name: `${jobId}-release.apk`, size: 13 }];
+    };
+    github.deleteBranch = async () => {};
+    github.deleteRepo = async (_o, repo) => {
+      recoveredDeletedRepo = repo;
+      return { deleted: true };
+    };
+
+    db.saveActiveJob({
+      id: 'FFRECV01',
+      userId: '8809271296',
+      username: '@snowypai',
+      roleKey: 'owner',
+      roleLabel: '👑 Owner',
+      ownerFlag: true,
+      userChatId: 8809271296,
+      userMsgId: 951,
+      workerId: recWorker.id,
+      repoOwner: 'recworker',
+      repoName: 'WORK-1',
+      runId: 987654,
+      mode: 'release',
+      appName: 'resumed_app',
+      queuedAt: Date.now() - 10000,
+      startedAt: Date.now() - 8000,
+      status: 'running'
+    });
+
+    const recBuilder = builderMod.createBuilder({
+      telegram: {
+        sendDocument: async () => { recoveredDelivered = true; }
+      },
+      rgbCallback: (label, data) => ({ text: label, callback_data: data }),
+      isOwner: (id) => String(id) === '8809271296',
+      disableRecovery: true
+    });
+
+    const recRes = await recBuilder.recoverInterruptedBuilds();
+    assert.strictEqual(recRes.recovered, 1, 'recoverInterruptedBuilds must recover 1 active job');
+
+    const deadline8 = Date.now() + 15000;
+    while (Date.now() < deadline8) {
+      if (recoveredDelivered && db.getActiveJobs().length === 0 && recoveredDeletedRepo) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    assert.strictEqual(rePushed, false, 'Crash recovery must NOT re-push branch when runId exists');
+    assert.strictEqual(reDispatched, false, 'Crash recovery must NOT re-dispatch workflow when runId exists');
+    assert.strictEqual(recoveredDelivered, true, 'Recovered build must deliver APK');
+    assert.strictEqual(db.getActiveJobs().length, 0, 'Active jobs store must be cleared after completion');
+    assert.strictEqual(recoveredDeletedRepo, 'WORK-1', 'Recovered idle repo WORK-1 must be deleted after delivery');
+    console.log('   OK: Crash recovery re-attached runId seamlessly, delivered APK, and cleaned up WORK-1.');
+  } finally {
+    Object.assign(github, origGithubFns8);
+    rich.send = origSend;
+    rich.edit = origEdit;
+    rich.del = origDel;
+    if (recWorker?.id) db.removeGithubWorker(recWorker.id);
+    if (origActiveRaw !== null) fs.writeFileSync(activeJobsFile, origActiveRaw);
+    else try { fs.rmSync(activeJobsFile, { force: true }); } catch (_) {}
+    if (origBuildsRaw8 !== null) fs.writeFileSync(buildsPath, origBuildsRaw8);
   }
 
   console.log('ALL TESTS PASSED!');
