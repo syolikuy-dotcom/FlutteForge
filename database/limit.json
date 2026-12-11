@@ -1,9 +1,33 @@
 {
   "users": {
+    "123456": {
+      "userId": "123456",
+      "username": "",
+      "totalBuilds": 0,
+      "successBuilds": 0,
+      "failedBuilds": 0,
+      "updatedAt": "2026-12-06T01:24:27.353Z"
+    },
+    "999001": {
+      "userId": "999001",
+      "username": "",
+      "totalBuilds": 0,
+      "successBuilds": 0,
+      "failedBuilds": 0,
+      "updatedAt": "2026-12-06T01:39:59.165Z"
+    },
     "1351074518": {
       "limit": 10,
       "used": 0,
       "updatedAt": "2026-04-22T01:25:30.021Z"
+    },
+    "8809271296": {
+      "userId": "8809271296",
+      "username": "@snowypai",
+      "totalBuilds": 0,
+      "successBuilds": 0,
+      "failedBuilds": 0,
+      "updatedAt": "2026-12-06T01:35:35.994Z"
     }
   }
 }

@@ -1,0 +1,71 @@
+{
+  "builds": [
+    {
+      "id": "FFHAD7D65E",
+      "userId": "8809271296",
+      "username": "@snowypai",
+      "role": "owner",
+      "mode": "release",
+      "appName": "lunarellys_music",
+      "status": "success",
+      "queuedAt": "2026-12-06T02:11:59.035Z",
+      "duration": "18m 19s",
+      "outputs": [
+        "app-arm64-v8a-release.apk (22.71 MB) -> Telegram",
+        "app-armeabi-v7a-release.apk (20.78 MB) -> Telegram",
+        "app-release.apk (62.15 MB) -> >50MB Telegram Cap",
+        "app-x86_64-release.apk (24.07 MB) -> Telegram"
+      ],
+      "finishedAt": "2026-12-06T02:30:43.952Z"
+    },
+    {
+      "id": "FFE65D577E",
+      "userId": "8809271296",
+      "username": "@snowypai",
+      "role": "owner",
+      "mode": "release",
+      "appName": "lunarellys_music",
+      "status": "failed",
+      "queuedAt": "2026-12-06T01:41:33.985Z",
+      "error": "Server Build (422): Workflow does not have 'workflow_dispatch' trigger",
+      "finishedAt": "2026-12-06T01:41:49.540Z"
+    },
+    {
+      "id": "FFUJR79159",
+      "userId": "8809271296",
+      "username": "@snowypai",
+      "role": "owner",
+      "mode": "release",
+      "appName": "lunarellys_music",
+      "status": "failed",
+      "queuedAt": "2026-12-06T01:26:18.500Z",
+      "duration": "3m 17s",
+      "finishedAt": "2026-12-06T01:29:36.307Z"
+    },
+    {
+      "id": "FFBDKE3040",
+      "userId": "8809271296",
+      "username": "@snowypai",
+      "role": "owner",
+      "mode": "release",
+      "appName": "lunarellys_music",
+      "status": "failed",
+      "queuedAt": "2026-12-06T01:11:24.014Z",
+      "error": "502: Bad Gateway",
+      "finishedAt": "2026-12-06T01:16:44.842Z"
+    },
+    {
+      "id": "FFWVBRD537",
+      "userId": "8809271296",
+      "username": "@snowypai",
+      "role": "owner",
+      "mode": "release",
+      "appName": "lunarellys_music",
+      "status": "failed",
+      "queuedAt": "2026-12-06T01:00:07.192Z",
+      "duration": "3m 31s",
+      "runUrl": "https://github.com/syolikuy-dotcom/flutterforge-builds/actions/runs/47590783010",
+      "finishedAt": "2026-12-06T01:03:39.360Z"
+    }
+  ]
+}

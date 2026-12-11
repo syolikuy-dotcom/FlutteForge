@@ -1,14 +1,19 @@
 {
-  "name": "tzuya-cpanel-bot",
+  "name": "flutterforge-bot",
   "version": "5.0.0",
   "main": "index.js",
   "type": "commonjs",
   "scripts": {
+    "dev": "node index.js",
     "start": "node index.js",
+    "build": "node --check index.js && node --check tzuya.js && node --check config.js && node --check lib/db.js && node --check lib/rich.js && node --check lib/normalizer.js && node --check lib/github.js && node --check lib/builder.js && node --check lib/flutterforge.js",
+    "lint": "node --check index.js && node --check tzuya.js && node --check config.js && node --check lib/db.js && node --check lib/rich.js && node --check lib/normalizer.js && node --check lib/github.js && node --check lib/builder.js && node --check lib/flutterforge.js",
+    "test": "node scripts/test.js",
     "setup-browser": "playwright install chromium"
   },
   "dependencies": {
-    "telegraf": "^4.16.3",
-    "playwright": "^1.56.0"
+    "adm-zip": "^0.6.1",
+    "playwright": "^1.56.0",
+    "telegraf": "^4.16.3"
   }
 }

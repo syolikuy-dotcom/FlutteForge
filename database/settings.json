@@ -1,0 +1,14 @@
+{
+  "notifyChannelId": "",
+  "notif": {
+    "queued": true,
+    "progress": true,
+    "success": true
+  },
+  "githubRepo": "",
+  "flutterChannel": "",
+  "flutterVersion": "",
+  "publicDownloadUrl": "",
+  "maxPerWorker": 10,
+  "groupOnly": null
+}
